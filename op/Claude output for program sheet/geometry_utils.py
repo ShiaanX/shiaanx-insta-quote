@@ -6,6 +6,8 @@ All functions operate on plain dicts matching the PythonOCC JSON output format.
 No assumptions are made about part geometry, orientation, or feature types.
 """
 
+import zlib
+import os
 import numpy as np
 
 
@@ -335,3 +337,51 @@ def get_radii_sorted(cluster_faces):
         if face['surface_type'] == 'Cylinder':
             radii.add(round(face['cylinder']['radius'], 4))
     return sorted(radii)
+
+
+# ---------------------------------------------------------------------------
+# STEP file compression utilities (zlib)
+# ---------------------------------------------------------------------------
+
+def compress_step_bytes(step_path: str) -> bytes:
+    """Read a STEP file and return its zlib-compressed bytes."""
+    with open(step_path, 'rb') as f:
+        raw = f.read()
+    return zlib.compress(raw, level=9)
+
+
+def compress_step_file(step_path: str, output_path: str = None) -> str:
+    """Compress a STEP file with zlib and write it to disk."""
+    if output_path is None:
+        output_path = step_path + '.zlib'
+    compressed = compress_step_bytes(step_path)
+    with open(output_path, 'wb') as f:
+        f.write(compressed)
+    return output_path
+
+
+def decompress_step_file(zlib_path: str, output_path: str = None) -> str:
+    """Decompress a zlib-compressed STEP file and write it to disk."""
+    if output_path is None:
+        output_path = (zlib_path[:-5] if zlib_path.endswith('.zlib')
+                       else zlib_path + '.step')
+    with open(zlib_path, 'rb') as f:
+        compressed = f.read()
+    raw = zlib.decompress(compressed)
+    with open(output_path, 'wb') as f:
+        f.write(raw)
+    return output_path
+
+
+if __name__ == '__main__':
+    import sys
+    if len(sys.argv) < 3 or sys.argv[1] not in ('compress', 'decompress'):
+        print("Usage: python geometry_utils.py <compress|decompress> <src> [dest]")
+        sys.exit(1)
+    cmd  = sys.argv[1]
+    src  = sys.argv[2]
+    dest = sys.argv[3] if len(sys.argv) > 3 else None
+    if cmd == 'compress':
+        compress_step_file(src, dest)
+    else:
+        decompress_step_file(src, dest)

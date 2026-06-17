@@ -17,11 +17,11 @@ import tempfile
 import subprocess
 import shutil
 from pathlib import Path
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
 from werkzeug.utils import secure_filename
 
-# Add the pipeline directory to path
+# ─── Pipeline Directory (Consolidated) ──────────────────────────────────────
 SCRIPT_DIR = Path(__file__).parent.resolve()
 PIPELINE_DIR = SCRIPT_DIR / "op" / "Claude output for program sheet"
 
@@ -42,33 +42,7 @@ def allowed_file(filename):
 
 
 def find_python_with_occ() -> str:
-    """Find Python interpreter with OCC support."""
-    # Check environment variable first
-    override = os.environ.get('INSTA_QUOTE_OCC_PYTHON', '').strip()
-    if override and Path(override).exists():
-        return override
-    
-    # Check if current Python has OCC
-    try:
-        import OCC
-        return sys.executable
-    except ImportError:
-        pass
-    
-    # Check common conda env locations
-    candidates = [
-        Path.home() / 'miniconda3' / 'envs' / 'occ' / 'python.exe',
-        Path.home() / 'mambaforge' / 'envs' / 'occ' / 'python.exe',
-        Path.home() / 'miniforge3' / 'envs' / 'occ' / 'python.exe',
-        Path.home() / 'anaconda3' / 'envs' / 'occ' / 'python.exe',
-        Path(r'C:\Users\Siddhant Gupta\miniconda3\envs\occ\python.exe'),
-    ]
-    
-    for candidate in candidates:
-        if candidate.exists():
-            return str(candidate)
-    
-    # Fall back to current Python and hope for the best
+    """Return the current python executable to ensure subprocesses run in the same environment."""
     return sys.executable
 
 
@@ -113,6 +87,7 @@ def process_step_file(step_path: Path, material: str = "mild_steel", qty: int = 
     f_setups = out_dir / f'{base}_setups.json'
     f_tools = out_dir / f'{base}_tools.json'
     f_params = out_dir / f'{base}_params.json'
+    f_pdf = out_dir / f'{base}_program_sheet.pdf'
     f_quote = out_dir / f'{base}_quote.json'
     
     # Pipeline steps
@@ -124,6 +99,7 @@ def process_step_file(step_path: Path, material: str = "mild_steel", qty: int = 
         ('setup_planning.py', [f_processes, f_setups]),
         ('tool_selection.py', [f_setups, f_tools, '--material', material]),
         ('parameter_calculation.py', [f_tools, f_params, '--max-rpm', '10000', '--coolant', 'through_spindle']),
+        ('program_sheet.py', [f_params, f_pdf, '--part-name', base]),
     ]
     
     # Run pipeline steps
@@ -160,7 +136,7 @@ def process_step_file(step_path: Path, material: str = "mild_steel", qty: int = 
     
     # Read and return the quote JSON
     try:
-        with open(f_quote, 'r', encoding='utf-8') as f:
+        with open(f_quote, 'r', encoding='utf-8-sig') as f:
             quote_data = json.load(f)
         return quote_data
     except Exception as e:
@@ -182,7 +158,7 @@ def fallback_process_simulation(step_path: Path, material: str = "mild_steel", q
     for demo_file in demo_files:
         if demo_file.exists():
             try:
-                with open(demo_file, 'r', encoding='utf-8') as f:
+                with open(demo_file, 'r', encoding='utf-8-sig') as f:
                     return json.load(f)
             except:
                 pass
@@ -516,7 +492,7 @@ def test_pipeline():
     for demo_file in demo_files:
         if demo_file.exists():
             try:
-                with open(demo_file, 'r', encoding='utf-8') as f:
+                with open(demo_file, 'r', encoding='utf-8-sig') as f:
                     quote_data = json.load(f)
                 state = quote_to_state(quote_data)
                 return jsonify({
@@ -591,10 +567,13 @@ def process_step():
         state = quote_to_state(quote_data)
         state['pipeline_output'] = quote_data  # Include full output for reference
         
+        pdf_filename = f"{file_path.stem}_program_sheet.pdf"
+        
         return jsonify({
             'success': True,
             'state': state,
-            'quote': quote_data
+            'quote': quote_data,
+            'pdf_url': f"/download/{pdf_filename}"
         })
         
     except Exception as e:
@@ -618,6 +597,12 @@ def get_state():
     
     state = quote_to_state(data)
     return jsonify({'success': True, 'state': state})
+
+
+@app.route('/download/<filename>', methods=['GET'])
+def download_file(filename):
+    """Serve a generated file (e.g. PDF program sheet)."""
+    return send_from_directory(UPLOAD_FOLDER, filename, as_attachment=True)
 
 
 if __name__ == '__main__':
