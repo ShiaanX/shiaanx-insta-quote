@@ -613,4 +613,4 @@ if __name__ == '__main__':
     print(f"Server will run on http://localhost:5001")
     print()
     
-    app.run(host='0.0.0.0', port=5001, debug=True)
+    app.run(host='0.0.0.0', port=5001, debug=False)
