@@ -1,4 +1,4 @@
-﻿"""
+"""
 quote_estimation.py
 -------------------
 Spreadsheet-style instant quote engine for the CNC pipeline.
@@ -329,11 +329,11 @@ def _analyze_processes(params_data: Dict, rules: Dict) -> Dict:
 
 
 def _infer_stock_shape(rfq: Dict, process_info: Dict, rules: Dict) -> str:
-    rfq_shape = (
-        rfq.get("material", {}).get("shape")
-        or rfq.get("stock", {}).get("shape")
-        or ""
-    ).strip().lower()
+    mat = rfq.get("material")
+    mat_shape = mat.get("shape") if isinstance(mat, dict) else ""
+    stock = rfq.get("stock")
+    stock_shape = stock.get("shape") if isinstance(stock, dict) else ""
+    rfq_shape = (mat_shape or stock_shape or "").strip().lower()
     if rfq_shape in ("block", "plate", "round", "rod", "bar"):
         return "round" if rfq_shape in ("round", "rod", "bar") else "block"
 
@@ -343,9 +343,10 @@ def _infer_stock_shape(rfq: Dict, process_info: Dict, rules: Dict) -> str:
         total += proc["cycle_time_min"]
         if family == "turning_cnc":
             turning += proc["cycle_time_min"]
-    share = (turning / total) if total > 0.0 else 0.0
-    threshold = float(rules.get("auto_rules", {}).get("choose_round_stock_if_turning_share_ge", 0.35))
-    return "round" if share >= threshold else "block"
+
+    if total > 0 and (turning / total) >= 0.40:
+        return "round"
+    return "block"
 
 
 def _derive_stock_context(
@@ -358,8 +359,10 @@ def _derive_stock_context(
 ) -> Dict:
     part = _part_and_feature_stats(params_data, features_data)
     bbox = part["bbox_mm"]
+    mat = rfq.get("material")
+    mat_name = mat if isinstance(mat, str) else (mat.get("name") if isinstance(mat, dict) else None)
     material_name = _resolve_material(
-        rfq.get("material", {}).get("name") or params_data.get("material") or rules["defaults"]["material"],
+        mat_name or params_data.get("material") or rules["defaults"]["material"],
         price_book,
     )
     material_meta = price_book.get("materials", {}).get(material_name, {})

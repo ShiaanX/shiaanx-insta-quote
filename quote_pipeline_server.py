@@ -24,6 +24,13 @@ from werkzeug.utils import secure_filename
 # ─── Pipeline Directory (Consolidated) ──────────────────────────────────────
 SCRIPT_DIR = Path(__file__).parent.resolve()
 PIPELINE_DIR = SCRIPT_DIR / "op" / "Claude output for program sheet"
+sys.path.append(str(PIPELINE_DIR))
+
+# Import quote estimation logic directly to run in-memory without OCC
+try:
+    from quote_estimation import generate_quote, _load_rules, _load_price_book
+except ImportError as e:
+    print(f"Warning: could not import quote_estimation directly: {e}")
 
 app = Flask(__name__)
 CORS(app)  # Enable CORS for all routes
@@ -597,6 +604,58 @@ def get_state():
     
     state = quote_to_state(data)
     return jsonify({'success': True, 'state': state})
+
+
+@app.route('/process-quote', methods=['POST'])
+def process_quote():
+    """
+    Process commercial quote estimation in-memory from params and features JSON.
+    Expects JSON body:
+        - params: parameter calculation JSON (required)
+        - features: feature extraction JSON (optional)
+        - qty: quantity (optional, default 1)
+        - rfq: RFQ metadata (optional)
+    """
+    data = request.get_json()
+    if not data or 'params' not in data:
+        return jsonify({'error': 'Missing params in request JSON'}), 400
+    
+    params = data.get('params')
+    features = data.get('features', {})
+    qty = data.get('qty', 1)
+    rfq = data.get('rfq', {})
+    
+    try:
+        qty = int(qty)
+    except (ValueError, TypeError):
+        qty = 1
+        
+    try:
+        rules_path = PIPELINE_DIR / 'quote_rules.json'
+        price_book_path = PIPELINE_DIR / 'quote_price_book.json'
+        
+        rules = _load_rules(str(rules_path))
+        price_book = _load_price_book(str(price_book_path))
+        
+        quote_data = generate_quote(
+            params_data=params,
+            features_data=features,
+            rfq_data=rfq,
+            rules=rules,
+            price_book=price_book,
+            qty=qty
+        )
+        
+        state = quote_to_state(quote_data)
+        state['pipeline_output'] = quote_data
+        
+        return jsonify({
+            'success': True,
+            'state': state,
+            'quote': quote_data
+        })
+    except Exception as e:
+        return jsonify({'error': f'Quote estimation failed: {str(e)}'}), 500
 
 
 @app.route('/download/<filename>', methods=['GET'])
